@@ -2,7 +2,6 @@
 extends Node3D
 class_name Kinect
 
-
 enum TrackingState{
 	NOT_TRACKED = 0,
 	INFERRED = 1,
@@ -98,41 +97,42 @@ func _ready() -> void:
 		((c as MeshInstance3D).mesh as SphereMesh).height = 0.1
 
 
-func on_received_message(str : String):
-	var bone_array : Array[String]
-	bone_array.assign(str.split(";"))
-	bone_array.pop_back()
-	
-	var i := 0
-	
-	var stuff : Array[Array]
-	
-	for sub_str in bone_array:
-		var sub_arr : Array[String]
-		sub_arr.assign(sub_str.split(","))
-		var last_element : Array[String]
-		last_element.assign(sub_arr[-1].split("-"))
-		sub_arr[-1] = last_element[0]
-		sub_arr.push_back(last_element[1])
-		var kinect_x := -float(sub_arr[0])
-		var kinect_y := float(sub_arr[1])
-		var kinect_z := -float(sub_arr[2])
-		var tracking_state : TrackingState = TrackingState.values()[int(sub_arr[-1])]
-		stuff.append([kinect_x, kinect_y, kinect_z, tracking_state])
-		var f := func():
-			(armature.get_child(i) as Node3D).global_position = Vector3(kinect_x, kinect_y, kinect_z)
-			match tracking_state:
-				TrackingState.NOT_TRACKED:
-					((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.RED
-				TrackingState.INFERRED:
-					((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.YELLOW
-				TrackingState.TRACKED:
-					((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.GREEN
-		f.call_deferred()
-		i += 1
-		
+#func on_received_message(str : String):
+	#var bone_array : Array[String]
+	#bone_array.assign(str.split(";"))
+	#bone_array.pop_back()
+	#
+	#var i := 0
+	#
+	#var stuff : Array[Array]
+	#
+	#for sub_str in bone_array:
+		#var sub_arr : Array[String]
+		#sub_arr.assign(sub_str.split(","))
+		#var last_element : Array[String]
+		#last_element.assign(sub_arr[-1].split("-"))
+		#sub_arr[-1] = last_element[0]
+		#sub_arr.push_back(last_element[1])
+		#var kinect_x := -float(sub_arr[0])
+		#var kinect_y := float(sub_arr[1])
+		#var kinect_z := -float(sub_arr[2])
+		#var tracking_state : TrackingState = TrackingState.values()[int(sub_arr[-1])]
+		#stuff.append([kinect_x, kinect_y, kinect_z, tracking_state])
+		#var f := func():
+			#(armature.get_child(i) as Node3D).global_position = Vector3(kinect_x, kinect_y, kinect_z)
+			#match tracking_state:
+				#TrackingState.NOT_TRACKED:
+					#((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.RED
+				#TrackingState.INFERRED:
+					#((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.YELLOW
+				#TrackingState.TRACKED:
+					#((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.GREEN
+		#f.call_deferred()
+		#i += 1
+		#
 
 func set_joint_color(tracking_state : TrackingState, i):
+	(armature.get_child(i) as KinectJoint).tracked_state = tracking_state
 	match tracking_state:
 		TrackingState.NOT_TRACKED:
 			((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.RED
@@ -140,6 +140,7 @@ func set_joint_color(tracking_state : TrackingState, i):
 			((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.YELLOW
 		TrackingState.TRACKED:
 			((armature.get_child(i) as MeshInstance3D).material_override as StandardMaterial3D).albedo_color = Color.GREEN
+
 
 func set_joint_location(child_i : int ,arr_i : int, f : float):
 	(armature.get_child(child_i) as Node3D).global_position[arr_i] = f

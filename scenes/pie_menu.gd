@@ -34,6 +34,7 @@ var chunk_count : int:
 		return get_child_count()
 
 func on_y_pressed(jc : JoyCon):
+	print("y pressed on pie menu")
 	control_jc = jc
 	active = true
 

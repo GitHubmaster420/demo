@@ -1,4 +1,5 @@
 extends MenuOption
+class_name JcAttatcher
 
 @export var world : World
 @export var att : JoyConAttachment

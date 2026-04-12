@@ -1,4 +1,5 @@
 extends MenuOption
+class_name PieMenuSelector
 
 @export var pie_menu : PieMenu
 

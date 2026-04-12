@@ -7,7 +7,10 @@ class_name World
 
 var joycons : Array[JoyCon]
 
-var active_joycon : JoyCon
+var active_joycon : JoyCon:
+	set(jc):
+		active_joycon = jc
+		print("active joycon: ", active_joycon)
 
 var active_menu : CanvasItem:
 	set(v):
@@ -28,8 +31,9 @@ func joycon_pressed_y(joycon : JoyCon):
 	if active_menu:
 		DuckTyper.call_func_duck_typed(active_menu, "on_y_pressed", joycon)
 	else:
-		main_menu.on_y_pressed(joycon)
-		active_joycon = joycon
+		if not active_joycon or active_joycon == joycon:
+			main_menu.on_y_pressed(joycon)
+			active_joycon = joycon
 
 func joycon_pressed_b(joycon : JoyCon):
 	if not active_menu:
@@ -43,7 +47,17 @@ func joycon_pressed_a(joycon : JoyCon):
 	DuckTyper.call_func_duck_typed(active_menu, "on_a_pressed", joycon)
 	# TODO: More generic menu system
 
+func joycon_pressed_r(joycon : JoyCon):
+	if active_menu:
+		return
+	if joycon != active_joycon:
+		return
+	if active_joycon.b_pressed:
+		active_joycon = null
+		print("null jc")
+
 func joycon_pressed_zr(joycon : JoyCon):
+	
 	if not active_menu:
 		return
 	DuckTyper.call_func_duck_typed(active_menu, "on_zr_pressed", joycon)
@@ -79,4 +93,5 @@ func add_joycon(joycon : JoyCon):
 	joycon.a_just_pressed.connect(joycon_pressed_a.bind(joycon))
 	joycon.zr_just_pressed.connect(joycon_pressed_zr.bind(joycon))
 	joycon.x_just_pressed.connect(joycon_pressed_x.bind(joycon))
-	
+	joycon.r_just_pressed.connect(joycon_pressed_r.bind(joycon))
+	joycons.append(joycon)

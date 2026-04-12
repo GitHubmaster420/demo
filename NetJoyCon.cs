@@ -16,6 +16,106 @@ using wtf.cluster.JoyCon.InputData;
 [GlobalClass]
 public partial class NetJoyCon : Node3D
 {
+	private void AttachHandler(JoyCon jc)
+	{
+		jc.ReportReceived -= OnReportReceived; // prevent stacking
+		jc.ReportReceived += OnReportReceived;
+	}
+	private Task OnReportReceived(JoyCon jc, IJoyConReport input)
+	{
+		if (!joyConNodes.ContainsKey(jc))
+			return Task.CompletedTask;
+
+		if (input is InputFullWithImu fullReport)
+		{
+			// ✅ readiness (only first time)
+			if (readySignals.ContainsKey(jc) && !readySignals[jc].Task.IsCompleted)
+			{
+				GD.Print($"First IMU packet received for {joyConNodes[jc].Name}");
+				readySignals[jc].TrySetResult(true);
+			}
+
+			// ⚠️ make sure calibration exists before using it
+			if (!calibration.ContainsKey(jc) || calibration[jc] == null)
+				return Task.CompletedTask;
+
+			var calib = calibration[jc];
+			if (calib?.ImuCalibration == null)
+				return Task.CompletedTask;
+
+			// ================= BUTTONS =================
+			var buttons = fullReport.Buttons;
+
+			var buttonStates = new Godot.Collections.Dictionary
+			{
+				{ "a", buttons.A },
+				{ "b", buttons.B },
+				{ "x", buttons.X },
+				{ "y", buttons.Y },
+				{ "up", buttons.Up },
+				{ "down", buttons.Down },
+				{ "left", buttons.Left },
+				{ "right", buttons.Right },
+				{ "l", buttons.L },
+				{ "r", buttons.R },
+				{ "zl", buttons.ZL },
+				{ "zr", buttons.ZR },
+				{ "plus", buttons.Plus },
+				{ "minus", buttons.Minus },
+				{ "home", buttons.Home },
+				{ "capture", buttons.Capture }
+			};
+
+			joyConNodes[jc].CallDeferred("set_meta", "buttons", buttonStates);
+
+			// ================= STICK =================
+			IStickPosition stickPos = leftJoyCons.Contains(jc)
+				? fullReport.LeftStick
+				: fullReport.RightStick;
+
+			float x = (stickPos.X - 2048f) / 2048f * 2f;
+			float y = (stickPos.Y - 2048f) / 2048f * 2f;
+
+			var stickDict = new Godot.Collections.Dictionary
+			{
+				{ "stick", new Vector2(x, y) }
+			};
+
+			joyConNodes[jc].CallDeferred("set_meta", "stick", stickDict);
+
+			// ================= IMU =================
+			var imu = fullReport.Imu;
+
+			Vector3 acc = Vector3.Zero;
+			Vector3 gyro = Vector3.Zero;
+
+			for (int i = 0; i < imu.Frames.Count; i++)
+			{
+				var frame = imu.Frames[i].GetCalibrated(calib.ImuCalibration);
+
+				acc += new Vector3(
+					(float)frame.AccelX,
+					(float)frame.AccelY,
+					(float)frame.AccelZ
+				);
+
+				gyro += new Vector3(
+					(float)frame.GyroX,
+					(float)frame.GyroY,
+					(float)frame.GyroZ
+				);
+			}
+
+			acc /= imu.Frames.Count;
+			gyro /= imu.Frames.Count;
+
+			joyConNodes[jc].CallDeferred("set_meta", "acc", acc);
+			joyConNodes[jc].CallDeferred("set_meta", "gyro_s", gyro);
+		}
+
+		return Task.CompletedTask;
+	}
+	Dictionary<JoyCon, TaskCompletionSource<bool>> readySignals = new();
 	float startTime;
 	#nullable enable
 	HidDevice? device = null;
@@ -49,6 +149,8 @@ public partial class NetJoyCon : Node3D
 			var nintendos = list.GetHidDevices(0x057e);
 			foreach(var nintendo in nintendos)
 			{
+				if (nintendo.GetMaxInputReportLength() < 20)
+					continue;
 				// Joy-Con has 0x2006 or 0x2007 product ID
 				Godot.GD.Print($"Found device: {nintendo.ProductName} (PID: {nintendo.ProductID:X4})");
 				if ((nintendo.ProductID == 0x2007))
@@ -126,153 +228,37 @@ public partial class NetJoyCon : Node3D
 		return;
 	}
 
-	private async Task StartConfiguration(JoyCon joycon)
+	private async Task StartConfiguration(JoyCon jc)
 	{
-		var nodeName = joyConNodes[joycon].Name;
+		var nodeName = joyConNodes[jc].Name;
+		GD.Print("Configuring: ", nodeName);
 
-		GD.Print("starting configuration for: ", nodeName);
+		readySignals[jc] = new TaskCompletionSource<bool>();
 
-		// ==================== ADD THIS BLOCK FIRST ====================
-		var jc = joycon;
+		AttachHandler(jc);
 
-		jc.ReportReceived += (s, input) =>
-		{
-			if (input is InputFullWithImu fullReport)
-			{
-				if (!calibration.ContainsKey(jc) || calibration[jc] == null ||
-					!joyConNodes.ContainsKey(jc) || joyConNodes[jc] == null)
-				{
-					GD.Print("Early report skipped for ", joyConNodes.TryGetValue(jc, out var n) ? n.Name : jc.ToString());
-					return Task.CompletedTask;
-				}
-				var calib = calibration[jc];
-				if (calib?.ImuCalibration == null)
-				{
-					GD.Print("no imu calibration");
-					return Task.CompletedTask;
-				}
-				joyConRawAccData[jc] = new Vector3();
-				joyConRawGyroData[jc] = new Vector3();
-				var imu = fullReport.Imu;
-				var buttons = fullReport.Buttons;
-				Dictionary<string, bool> buttonStates = new Dictionary<string, bool>()
-				{
-					{"a", buttons.A},
-					{"right", buttons.Right},
-					{"b", buttons.B},
-					{"down", buttons.Down},
-					{"x", buttons.X},
-					{"up", buttons.Up},
-					{"y", buttons.Y},
-					{"left", buttons.Left},
-					{"l", buttons.L},
-					{"r", buttons.R},
-					{"zl", buttons.ZL},
-					{"zr", buttons.ZR},
-					{"plus", buttons.Plus},
-					{"minus", buttons.Minus},
-					{"left_stick", buttons.Left},
-					{"right_stick", buttons.Right},
-					{"home", buttons.Home},
-					{"capture", buttons.Capture}
-				};
-				Godot.Collections.Dictionary gdButtonStates = new Godot.Collections.Dictionary();
-				foreach (var kvp in buttonStates)				{
-					gdButtonStates[kvp.Key] = kvp.Value;
-				}
-				joyConNodes[jc].CallDeferred("set_meta", "buttons", gdButtonStates);	
-				IStickPosition leftStickSimple = fullReport.LeftStick;
-				IStickPosition rightStickSimple = fullReport.RightStick;
-				IStickPosition stickPos = leftJoyCons.Contains(jc) ? leftStickSimple : rightStickSimple;
-				StickPositionCalibrated? stickCalibrated = null;
-				if (leftJoyCons.Contains(jc))
-				{
-					if (calibration[jc].LeftStickCalibration != null)
-						stickCalibrated = fullReport.LeftStick.GetCalibrated(calibration[jc].LeftStickCalibration!, stickParameters[jc].LeftStickParameters.DeadZone);
-					}
-				else
-				{
-					if(calibration[jc].RightStickCalibration != null)
-						stickCalibrated = fullReport.RightStick.GetCalibrated(calibration[jc].RightStickCalibration!, stickParameters[jc].RightStickParameters.DeadZone);
-					}
-				const float CENTER = 2048.0f;
-				const float RANGE = 2048.0f;
-				float x = (stickPos.X - CENTER) / RANGE * 2f;
-				float y = (stickPos.Y - CENTER) / RANGE * 2f;
-				if (stickCalibrated != null)
-				{
-					StickPositionCalibrated notNull = stickCalibrated.Value;
-					x = (float)notNull.X;
-					y = (float)notNull.Y;
-				}
-				
-				//StickPositionCalibrated leftStickCalibrated 
-				//StickPositionCalibrated rightStickCalibrated
-				Dictionary<string, Vector2> stickPositions = new Dictionary<string, Vector2>()
-				{
-					{"stick", new Vector2(x, y)}
-				};
-				Godot.Collections.Dictionary stickPositionsGD = new Godot.Collections.Dictionary();
-				foreach (var kvp in stickPositions)
-				{stickPositionsGD[kvp.Key] = kvp.Value;
-				}
-				
-				joyConNodes[jc].CallDeferred("set_meta", "stick", stickPositionsGD);
-				var acc = Vector3.Zero;
-				var gyro = Vector3.Zero;
-				for(int i = 0; i < imu.Frames.Count; i++)
-				{
-					joyConRawAccData[jc] += (new Vector3(imu.Frames[i].AccelX, imu.Frames[i].AccelY, imu.Frames[i].AccelZ));
-					joyConRawGyroData[jc] += (new Vector3(imu.Frames[i].GyroX, imu.Frames[i].GyroY, imu.Frames[i].GyroZ));
-					var frameCalibrated = imu.Frames[i].GetCalibrated(calibration[jc].ImuCalibration);
-					acc += new Vector3((float)frameCalibrated.AccelX, (float)frameCalibrated.AccelY, (float)frameCalibrated.AccelZ);
-					gyro += new Vector3((float)frameCalibrated.GyroX, (float)frameCalibrated.GyroY, (float)frameCalibrated.GyroZ);
-				}
-				joyConRawAccData[jc] /= imu.Frames.Count;
-				joyConRawGyroData[jc] /= imu.Frames.Count;
-				acc /= imu.Frames.Count;
-				gyro /= imu.Frames.Count;
-				joyConTranslatedAccData[jc] = GetTranslatedAcceleration(joyConRawAccData[jc], calibration[jc]);
-				joyConTranslatedGyroData[jc] = GetTranslatedGyro(joyConRawGyroData[jc], calibration[jc]);
-				joyConNodes[jc].CallDeferred("set_meta", "acc", acc);
-				joyConNodes[jc].CallDeferred("set_meta", "gyro_s", gyro);
-				// Integrate gyro data to get total rotation
-				
-			}
-			return Task.CompletedTask;
-		};
-		GD.Print($"For {nodeName}: calibration.ContainsKey(joycon) = {calibration.ContainsKey(jc)}");
+		// ✅ START FIRST (required by library)
 		jc.Start();
-		GD.Print($"joyConNodes ContainsKey(joycon) = {joyConNodes.ContainsKey(jc)}");
-		jc.StoppedOnError += (s, ex) =>
+
+		await Task.Delay(50); // small buffer so device actually wakes up
+
+		await jc.SetInputReportModeAsync(JoyCon.InputReportType.Full);
+		await SetCalibration(jc);
+		await jc.EnableImuAsync(true);
+		await SetStickParameters(jc);
+
+		// Wait for real IMU data
+		var completed = await Task.WhenAny(
+			readySignals[jc].Task,
+			Task.Delay(2000)
+		);
+
+		if (completed != readySignals[jc].Task)
 		{
-			GD.PrintErr("!!! ERROR on ", nodeName, " → ", ex.Message);
-			if (ex.InnerException != null)
-				GD.PrintErr("Inner: ", ex.InnerException.Message);
-			GD.PrintErr("Stack: ", ex.StackTrace);
-			return Task.CompletedTask;
-};
-		// ============================================================
-		
-		GD.Print($"For {nodeName}: calibration.ContainsKey(joycon) = {calibration.ContainsKey(joycon)}");
-		GD.Print($"joyConNodes.ContainsKey(joycon) = {joyConNodes.ContainsKey(joycon)}");
-		await joycon.SetInputReportModeAsync(JoyCon.InputReportType.Full);
-		await Task.Delay(80);
+			throw new Exception("JoyCon did not become ready (timeout)");
+		}
 
-		GD.Print("setting calibration for: ", nodeName);
-		await SetCalibration(joycon);
-		await Task.Delay(50);
-		GD.Print("Calibration loaded for ", nodeName, " - success: ", calibration.ContainsKey(joycon) && calibration[joycon] != null);
-
-		GD.Print("setting imu");
-		// your calibration print (optional)
-
-		await joycon.EnableImuAsync(true);
-		await Task.Delay(80);
-		GD.Print("imu enabled for ", nodeName);
-		GD.Print("setting stick parameter");
-		await SetStickParameters(joycon);
-		GD.Print("code runs for ", nodeName);
+		GD.Print("READY: ", nodeName);
 	}
 
 	private async Task SetCalibration(JoyCon joycon)
@@ -303,13 +289,35 @@ public partial class NetJoyCon : Node3D
 		{
 			GD.Print("Starting + configuring: ", joyConNodes[joycon].Name);
 			
-			await StartConfiguration(joycon);   // now fully sequential
-			await Task.Delay(350);  
+			await RetryAsync(() => StartConfiguration(joycon), 5, 300);
 						// ← crucial for Bluetooth stability
 		}
 		GD.Print("=== ALL 4 JOY-CONS READY ===");
 	}
 
+	private async Task RetryAsync(Func<Task> action, int maxAttempts = 5, int delayMs = 200)
+	{
+		for (int attempt = 1; attempt <= maxAttempts; attempt++)
+		{
+			try
+			{
+				await action();
+				return; // success → exit
+			}
+			catch (Exception ex)
+			{
+				GD.PrintErr($"Attempt {attempt} failed: {ex.Message}");
+
+				if (attempt == maxAttempts)
+				{
+					GD.PrintErr("All retry attempts failed.");
+					throw; // or swallow if you prefer
+				}
+
+				await Task.Delay(delayMs);
+			}
+		}
+	}
 
 	const float ACCEL_SCALE = 0.000244f;
 	const float GYRO_SCALE  = 0.06103f;

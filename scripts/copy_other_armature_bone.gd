@@ -10,6 +10,9 @@ var other_updated := false
 
 @export_enum("string") var this_bone : String
 
+@export var await_node : SkeletonModifier3D
+@export_enum("s") var await_signal : String
+
 func _validate_property(property: Dictionary) -> void:
 	if property.name == "other_bone":
 		var skeleton := other_skeleton
@@ -21,6 +24,15 @@ func _validate_property(property: Dictionary) -> void:
 		if skeleton:
 			property.hint = PROPERTY_HINT_ENUM
 			property.hint_string = skeleton.get_concatenated_bone_names()
+	if property.name == "await_signal":
+		if await_node:
+			var w := await_node
+			var signals := w.get_signal_list()
+			var names : Array[String]
+			for d in signals:
+				var n : String = d.name
+				names.append(n)
+			property.hint_string = ",".join(names)
 
 func _process_modification_with_delta(delta: float) -> void:
 	if not other_skeleton:

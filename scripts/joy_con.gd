@@ -6,6 +6,7 @@ signal b_just_pressed
 signal x_just_pressed
 signal a_just_pressed
 signal zr_just_pressed
+signal r_just_pressed
 var foot_id : int
 var basis_at_start : Basis
 
@@ -44,7 +45,8 @@ signal basis_updated
 var acceleration : Vector3
 
 var upcoming_calibration := false
-	
+
+var world : World
 
 func calibrate():
 	if attachment:
@@ -53,7 +55,7 @@ func calibrate():
 func _ready() -> void:
 	if get_tree().current_scene is not World:
 		return
-	var world : World = get_tree().current_scene
+	world = get_tree().current_scene
 	world.add_joycon(self)
 
 
@@ -93,9 +95,18 @@ func handle_inputs(buttons : Dictionary):
 	b_pressed = buttons.b or buttons.down
 	if not zr_pressed and(buttons.zr or buttons.zl):
 		if a_pressed:
-			calibrate()
+			if self == world.active_joycon:
+				print("calibrating")
+				for jc in world.joycons:
+					jc.calibrate()
+					
+			else:
+				print("active jc: ", world.active_joycon, ", self: ", self)
 		zr_just_pressed.emit()
 	zr_pressed = buttons.zr or buttons.zl
+	if not r_pressed and (buttons.r or buttons.l):
+		r_just_pressed.emit()
+	r_pressed = buttons.r or buttons.l
 	
 
 func handle_stick_state(stick_coords : Vector2):

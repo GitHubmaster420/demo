@@ -1,4 +1,5 @@
 extends Node
+class_name HandJcAtt
 
 @export var elbow_node : KinectJoint
 
